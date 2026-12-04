@@ -57,10 +57,18 @@ else
 
    ## Non-redistributable builds use '--tb open' by default.
    default_if_empty anon_shared_inst_tb "open"
+fi
 
-   ## Disable derivative repository by default, the user might want to only
-   ## update from source code.
+if [ "${dist_build_source_run:-}" = "true" ]; then
+   ## The remote repo choice is irrelevant here, but we should still set the
+   ## variable.
    default_if_empty build_remote_repo_enable "false"
+fi
+
+## The derivative APT repository setting is mandatory for image builds.
+if [ -z "${build_remote_repo_enable:-}" ]; then
+   error "\
+${red}${bold}The derivative APT repository setting is mandatory but is not set.${reset}"
 fi
 export build_remote_repo_enable
 ## Export sq_git_trust_root so 'help-steps/git_sanity_test' can read it.

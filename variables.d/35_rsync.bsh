@@ -8,8 +8,8 @@
 ## style-ok: no-strict -- sourced fragment.
 
 if [ -z "${rsync_cmd:-}" ]; then
-   if [ "${build_dry_run:-}" = "true" ]; then
-      ## Ensure dm-prepare-release doesn't upload mock artifacts.
+   if [ "${build_dry_run:-}" = "true" ] || [ "${dist_build_simulate_upload:-}" = "true" ]; then
+      ## Don't upload mock or non-production artifacts.
       rsync_cmd="echo simulate-only rsync"
    else
       rsync_cmd="rsync"

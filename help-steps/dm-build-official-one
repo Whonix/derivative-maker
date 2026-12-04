@@ -125,11 +125,7 @@ build_args+=(--arch "${architecture}")
 ##
 ## NOTE: Fewer flavors are build on CI. If 'CI=true', 'help-steps/parse-cmd'
 ##       will inject 'build_dry_run="true"' (equivalent of '--dry-run true').
-## 'flavors_list' may arrive as a space-separated SCALAR (an env var, e.g. from
-## CI selecting a subset such as 'whonix-gateway-lxqt whonix-workstation-lxqt').
-## Split it into the array the loops below iterate; a scalar iterated as
-## "${flavors_list[@]}" would otherwise be ONE element and pass the whole string
-## as a single '--flavor', which parse-cmd rejects. Unset -> the full default set.
+## 'flavors_list' may be a space-separated string env var. Split it if so.
 if [ -n "${flavors_list:-}" ]; then
   read -r -a flavors_list <<< "${flavors_list}"
 else
@@ -218,6 +214,14 @@ if [ -n "${dist_build_multi_target_list+x}" ]; then
 fi
 
 ############################################################
+## Phase 0: early build setup.
+############################################################
+
+## Install the minimal early build dependencies the sanity tests and build
+## machine prep needs.
+run_cmd ./build-steps.d/*_early-build-setup "${build_args[@]}" --target iso "${multi_target_args[@]}" --flavor source "$@"
+
+############################################################
 ## Phase 1: per-flavor sanity tests.
 ############################################################
 
@@ -270,7 +274,7 @@ run_cmd ./build-steps.d/*_local-dependencies "${build_args[@]}" --target iso --t
 run_cmd ./build-steps.d/*_create-raw-image "${build_args[@]}" --target iso "${multi_target_args[@]}" --flavor kicksecure-cli --base-image-role create "$@"
 
 ## '--target iso' is required to download calamares from backports.
-run_cmd ./build-steps.d/*_create-debian-packages "${build_args[@]}" --target iso "${multi_target_args[@]}" --flavor source --skip-published-packages "$@"
+run_cmd ./build-steps.d/*_create-debian-packages "${build_args[@]}" --target iso "${multi_target_args[@]}" --flavor source --skip-published-packages true "$@"
 
 ############################################################
 ## Phase 3: per-flavor image builds.
@@ -278,10 +282,10 @@ run_cmd ./build-steps.d/*_create-debian-packages "${build_args[@]}" --target iso
 
 ## Skip all the one-time steps we just did and ensure we reuse the base image.
 reuse_shared_args=(
-  --skip-prepare-build-machine
-  --skip-cowbuilder-setup
-  --skip-local-dependencies
-  --skip-published-packages
+  --skip-prepare-build-machine true
+  --skip-cowbuilder-setup true
+  --skip-local-dependencies true
+  --skip-published-packages true
   --base-image-role consume
 )
 
@@ -326,16 +330,11 @@ if flavor_built "${dist_build_source_release_flavor}"; then
   ## have already been prepared at this point.
   run_cmd dm-prepare-release --target source --flavor "${dist_build_source_release_flavor}" "$@"
   run_cmd dm-upload-images --target source --flavor "${dist_build_source_release_flavor}" "$@"
+  if flavor_built "whonix-workstation-lxqt"; then
+    run_cmd dm-upload-images --target source --flavor "whonix-workstation-lxqt" "$@"
+  fi
 else
   true "INFO: ${BASH_SOURCE[0]}: no source release: dist_build_source_release_flavor='${dist_build_source_release_flavor}' is not in flavors_list."
-fi
-## Route the (flavor-independent) source tarball to the whonix upload location
-## too -- but ONLY when it was actually prepared above, i.e. when the
-## source-release flavor is part of this build. A reduced build (e.g. the whonix
-## pair without the source-release flavor) prepares no source, so uploading it
-## would fail on a missing file.
-if flavor_built "${dist_build_source_release_flavor}" && flavor_built "whonix-workstation-lxqt"; then
-  run_cmd dm-upload-images --target source --flavor "whonix-workstation-lxqt" "$@"
 fi
 
 ## TODO: Windows

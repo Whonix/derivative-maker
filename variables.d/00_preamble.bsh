@@ -107,24 +107,6 @@ default_if_empty SUDO_TO_VBOX_TEMP "sudo --non-interactive -D ${HOMEVAR_VBOX_TEM
 
 default_if_empty HOMEVAR "/home/${user_name}"
 export HOMEVAR
-export dist_build_slot="${dist_build_slot:-}"
-if [ -n "${binary_build_folder_dist:-}" ]; then
-   true "INFO: using explicitly set binary_build_folder_dist='${binary_build_folder_dist}'"
-elif [ -n "${dist_build_slot:-}" ]; then
-   binary_build_folder_dist="${HOMEVAR}/derivative-binary/${dist_build_slot}"
-else
-   binary_build_folder_dist="${HOMEVAR}/derivative-binary"
-fi
-export binary_build_folder_dist
-
-## pbuilder word-splits paths given to it to bind-mount. Check those paths and
-## variables those paths are derived from for internal spaces.
-for space_check_var in HOMEVAR binary_build_folder_dist source_code_folder_dist ; do
-   if [[ "${!space_check_var}" == *[[:space:]]* ]]; then
-      error "${space_check_var} must not contain whitespace, as pbuilder will word-split it. Variable contents: '${!space_check_var}'"
-   fi
-done
-unset space_check_var
 
 default_if_empty dist_parent_folder "$(dirname -- "${source_code_folder_dist}")"
 default_if_empty dist_developer_meta_files_folder "${source_code_folder_dist}/packages/kicksecure/developer-meta-files"
@@ -144,8 +126,6 @@ default_if_empty str_replace_many_tool "${HELPER_SCRIPTS_PATH}/usr/bin/str-repla
 ## valid Debian "architecture" value referring to source packages.
 [ -n "${architecture_all_list:-}" ] || architecture_all_list=( amd64 arm64 armel armhf hurd-i386 hurd-amd64 kfreebsd-amd64 kfreebsd-i386 mips mipsel powerpc ppc64 ppc64el s390x sparc source )
 
-default_if_empty dist_aptgetopt_file "${binary_build_folder_dist}/30_derivative-maker.conf"
-export dist_aptgetopt_file
 dist_aptgetopt_file_content=""
 
 ## DIST_ prefix avoids a name collision with pbuilder/cowbuilder, which use

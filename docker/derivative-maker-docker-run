@@ -20,6 +20,7 @@ set -o pipefail
 set -o errtrace
 shopt -s inherit_errexit
 shopt -s shift_verbose
+export LC_ALL=C
 
 MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
 
@@ -244,8 +245,15 @@ if [ "${CI:-}" = "true" ]; then
   ## build output to docker stdout (live CI logs). Drop --interactive: it
   ## needs a real host TTY. --env CI=true tells the container it is headless.
   docker_run_opts+=( --tty --env 'CI=true' )
-else
+elif [ -t 0 ]; then
   docker_run_opts+=( --interactive --tty )
+else
+  docker_run_opts+=( --tty )
+fi
+
+## Forward the build slot.
+if [ -n "${dist_build_slot:-}" ]; then
+  docker_run_opts+=( --env "dist_build_slot=${dist_build_slot}" )
 fi
 
 sudo \

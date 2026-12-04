@@ -32,13 +32,26 @@
 ## Returns CMD's exit code (0 on eventual success), so callers handle failure
 ## exactly as they would the bare command.
 retry_run() {
-   local retry_run_tries=4 retry_run_delay=15
+   local retry_run_tries="${retry_run_default_tries:-4}" retry_run_delay="${retry_run_default_delay:-15}"
    while [ "$#" -gt 0 ]; do
       case "$1" in
-         --tries) [ "$#" -ge 2 ] || error "retry_run: --tries requires a value" ; retry_run_tries="$2" ; shift 2 ;;
-         --delay) [ "$#" -ge 2 ] || error "retry_run: --delay requires a value" ; retry_run_delay="$2" ; shift 2 ;;
-         --)      shift ; break ;;
-         *)       error "retry_run: unknown option: $1" ;;
+         --tries)
+            [ "$#" -ge 2 ] || error "retry_run: --tries requires a value"
+            retry_run_tries="$2"
+            shift 2
+            ;;
+         --delay)
+            [ "$#" -ge 2 ] || error "retry_run: --delay requires a value"
+            retry_run_delay="$2"
+            shift 2
+            ;;
+         --)
+            shift
+            break
+            ;;
+         *)
+            error "retry_run: unknown option: $1"
+            ;;
       esac
    done
    [ "$#" -ge 1 ] || error "retry_run: no command given"

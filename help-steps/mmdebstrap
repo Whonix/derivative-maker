@@ -264,6 +264,9 @@ fi
 ## This is because otherwise 99mmdebstrap results in not installing 'Recommends:' packages, which
 ## are actually a dependency for a fully functional ISO with functional login.
 
+## TODO: Create a dedicated retry mechanism for this that will, if mmdebstrap
+## fails, unmount any submounts under ${BUILDPLACE}, recursively delete
+## ${BUILDPLACE}, and then retry mmdebstrap.
 # shellcheck disable=SC2016
 mmdebstrap \
    --verbose \

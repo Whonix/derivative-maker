@@ -18,6 +18,7 @@ set -o pipefail
 set -o errtrace
 shopt -s inherit_errexit
 shopt -s shift_verbose
+export LC_ALL=C
 
 true "INFO: (hardcoded) this script is: help-steps/repo_download_chroot_script"
 true "INFO:  This script is supposed to be either executed:"
@@ -38,6 +39,15 @@ command -v sq >/dev/null
 cat -- "/home/${user_name}/pbuilder_config_file"
 
 source "/home/${user_name}/pbuilder_config_file"
+
+error() {
+   printf '%s\n' "ERROR: $*" >&2
+   exit 1
+}
+
+## retry_run helper is copied into the chroot by *_cowbuilder-setup.
+# shellcheck source=./retry-run
+source "/home/${user_name}/retry-run"
 
 true "---------------"
 true "INFO: HOMEVAR_VBOX_TEMP: ${HOMEVAR_VBOX_TEMP}"
@@ -91,14 +101,15 @@ for dist_build_multiarch_package_item in ${make_cross_build_platform_list} ; do
    dpkg --add-architecture "${dist_build_multiarch_package_item}"
 done
 
-apt-get \
-   "${DIST_APTGETOPT[@]}" \
-   ${apt_unattended_opts} \
-   ${target_release_option} \
-   -o Dir::Etc::sourcelist="${if_no_pbuilder_base_folder}/var/cache/derivative-maker/temporary-repository/newer.sources" \
-   -o Dir::Etc::sourceparts="-" \
-   -- \
-   update
+retry_run -- \
+   apt-get \
+      "${DIST_APTGETOPT[@]}" \
+      ${apt_unattended_opts} \
+      ${target_release_option} \
+      -o Dir::Etc::sourcelist="${if_no_pbuilder_base_folder}/var/cache/derivative-maker/temporary-repository/newer.sources" \
+      -o Dir::Etc::sourceparts="-" \
+      -- \
+      update
 
 # apt-cache \
 #    "${DIST_APTGETOPT[@]}" \
@@ -122,28 +133,30 @@ apt-get \
 
 #ls -- /var/lib/apt/lists/
 
-apt-get \
-   "${DIST_APTGETOPT[@]}" \
-   ${apt_unattended_opts} \
-   ${target_release_option} \
-   -o Dir::Etc::sourcelist="${if_no_pbuilder_base_folder}/var/cache/derivative-maker/temporary-repository/newer.sources" \
-   -o Dir::Etc::sourceparts="-" \
-   download \
-   -- \
-   ${newer_package_list}
-
-if [ "${download_source_package:-}" = "true" ]; then
+retry_run -- \
    apt-get \
       "${DIST_APTGETOPT[@]}" \
       ${apt_unattended_opts} \
       ${target_release_option} \
-      --yes \
-      --download-only \
       -o Dir::Etc::sourcelist="${if_no_pbuilder_base_folder}/var/cache/derivative-maker/temporary-repository/newer.sources" \
       -o Dir::Etc::sourceparts="-" \
+      download \
       -- \
-      source \
       ${newer_package_list}
+
+if [ "${download_source_package:-}" = "true" ]; then
+   retry_run -- \
+      apt-get \
+         "${DIST_APTGETOPT[@]}" \
+         ${apt_unattended_opts} \
+         ${target_release_option} \
+         --yes \
+         --download-only \
+         -o Dir::Etc::sourcelist="${if_no_pbuilder_base_folder}/var/cache/derivative-maker/temporary-repository/newer.sources" \
+         -o Dir::Etc::sourceparts="-" \
+         -- \
+         source \
+         ${newer_package_list}
 fi
 
 popd

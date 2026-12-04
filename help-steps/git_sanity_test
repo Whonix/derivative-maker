@@ -41,7 +41,8 @@ if ! source "${HELPER_SCRIPTS_PATH}/usr/libexec/helper-scripts/log_run_die.sh"; 
   exit 1
 fi
 # shellcheck source=../packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
-if ! source "${HELPER_SCRIPTS_PATH}/usr/libexec/helper-scripts/check_runtime.bsh"; then
+source "${HELPER_SCRIPTS_PATH}/usr/libexec/helper-scripts/check_runtime.bsh" || true
+if ! declare -F was_executed >/dev/null; then
   printf '%s\n' "${0##*/}: FATAL: cannot source check_runtime.bsh." >&2
   exit 1
 fi
@@ -383,6 +384,12 @@ mode_working_tree() {
    git_status="$(git status --porcelain=v1)"
    if [ -n "${git_status:-}" ]; then
       if [ "${dist_build_ignore_uncommitted}" = "true" ]; then
+         ## Do not allow AI to build with uncommitted changes. Allow humans to
+         ## opt into this behavior.
+         if [ "${CLAUDECODE:-}" = "1" ] || [ "${dist_build_forbid_allow_uncommitted:-}" = "true" ]; then
+            printf '%s\n' "${bold}${red}ERROR: building with uncommitted changes is forbidden for AI sessions or under dist_build_forbid_allow_uncommitted=true. AI models should commit their changes so the working tree is clean.${reset}" >&2
+            exit 3
+         fi
          printf '%s\n' "${cyan}INFO: Uncommitted changes in ${context}, --allow-uncommitted set, continuing.${reset}"
          ## Debugging.
          git status

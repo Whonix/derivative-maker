@@ -1,36 +1,29 @@
-#!/bin/bash
+#!/bin/bash -e
 
-## Copyright (C) 2012 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## Copyright (C) 2012 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
-set -x
-set -o errexit
-set -o nounset
-set -o pipefail
-set -o errtrace
-shopt -s inherit_errexit
-shopt -s shift_verbose
-export LC_ALL=C
-
-## style-ok: no-safe-rm -- this is the sanity/bootstrap step that installs safe-rm.
 ## style-ok: allow-echo -- the only 'echo' occurrences are inside strings.
+## style-ok: no-strict -- strict mode header is handled by help-steps/pre.
+## Forcing sourcing scripts to use strict mode is intentional.
 
-true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
+## Unconditionally set on purpose.
+DM_MYDIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
-MYDIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# shellcheck source=../packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
+source "${DM_MYDIR}/../packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh" || true
+if ! declare -F was_executed >/dev/null; then
+   printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+   exit 1
+fi
 
-cd "${MYDIR}"
-cd ..
-cd help-steps
-
-source pre
-source variables
-
-cd "${MYDIR}"
-cd ..
+source "${DM_MYDIR}/../help-steps/pre"
+source "${DM_MYDIR}/../help-steps/variables"
 
 # shellcheck source=../packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/has.bsh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/has.bsh
+# shellcheck source=../packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/package_installed_check.sh
+source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/package_installed_check.sh
 
 test-wc() {
    if ! printf '%s\n' "" | wc -l >/dev/null ; then
@@ -45,11 +38,6 @@ https://github.com/rspamd/rspamd/issues/5137"
 
 check-redistributable-builds-requirements() {
    local folder_list folder_item
-
-   ## '~/.gnupg' is required as at least an empty folder for the Qubes
-   ## 'split-gpg-2' bug. Auto-create unconditionally; this is independent
-   ## of the redistributable folder check below.
-   mkdir --parents -- "${HOME}/.gnupg"
 
    ## Skip the rest for non-redistributable dev builds: '$dist_build_redistributable=false'
    ## means 'help-steps/signing_key' auto-generates keys (see
@@ -203,41 +191,6 @@ The user must fix this issue before proceeding. These issue is most likely not c
    true
 }
 
-check-hostname() {
-   ## mmdebstrap requires file '/etc/hostname' to exist.
-   if ! test -f /etc/hostname ; then
-      local local_hostname
-      if ! local_hostname="$(hostname)" ; then
-         error "${bold}${red}ERROR ${BASH_SOURCE[0]}: Running command 'hostname' failed. See above.${reset}"
-      fi
-      if [ "${local_hostname:-}" = "" ]; then
-         error "${bold}${red}ERROR ${BASH_SOURCE[0]}: Running command 'hostname' returned empty output. See above.${reset}"
-      fi
-      true "${bold}${cyan}INFO: File /etc/hostname did not exist. Writing ${local_hostname} to /etc/hostname, ok.${reset}"
-      printf '%s\n' "${local_hostname}" | ${SUDO_TO_ROOT} tee -- /etc/hostname >/dev/null
-   fi
-   if ! test -r /etc/hostname ; then
-      error "${bold}${red}ERROR ${BASH_SOURCE[0]}: /etc/hostname unreadable on the build system!${reset}"
-   fi
-   local build_system_hostname
-   if ! build_system_hostname=$(cat -- /etc/hostname) ; then
-      error "${bold}${red}ERROR ${BASH_SOURCE[0]}: /etc/hostname reading failed the build system!${reset}"
-   fi
-   if [ "${build_system_hostname:-}" = "" ]; then
-      error "${bold}${red}ERROR ${BASH_SOURCE[0]}: /etc/hostname file is empty on build system!${reset}"
-   fi
-   true "INFO: /etc/hostname check ok."
-}
-
-check-mailname() {
-   ## Silence noisy pbuilder warning:
-   ## W: No local /etc/mailname to copy, relying on /var/cache/pbuilder/cow.cow_amd64/cow.950654/etc/mailname to be correct
-   if ! test -f /etc/mailname ; then
-      true "INFO: File /etc/mailname did not exist. Creating empty one...."
-      ${SUDO_TO_ROOT} touch /etc/mailname
-   fi
-}
-
 check-source-folder-permissions() {
    ## Debugging.
    true "${bold}${cyan}INFO: PWD: ${PWD} ${reset}"
@@ -286,43 +239,38 @@ check-sufficient-disk() {
 }
 
 check-stray-loop-devices() {
-   true "INFO: Checking for stray loop devices..."
+   true "INFO: Checking for stray loop devices in build lane '${binary_build_folder_dist}'..."
 
-   local losetup_output
-   losetup_output=$(${SUDO_TO_ROOT} losetup --all)
+   local backing_file stray_output lane_prefix
 
-   if [ "${losetup_output:-}" = "" ]; then
-      true "INFO: Output of losetup_output is empty. No stray loop devices, OK."
+   lane_prefix="${binary_build_folder_dist%/}"
+   stray_output=""
+   while IFS= read -r backing_file; do
+      [ -n "${backing_file}" ] || continue
+      backing_file="${backing_file% (deleted)}"
+      if [[ "${backing_file}" == "${lane_prefix}"/* ]]; then
+         stray_output+="${backing_file}"$'\n'
+      fi
+   done < <(${SUDO_TO_ROOT} losetup --list --output BACK-FILE --noheadings 2>/dev/null)
+
+   if [ -z "${stray_output}" ]; then
+      true "INFO: No stray loop devices in this build lane, OK."
       return 0
    fi
 
-   ## TODO: ignore /var/swapfile loop device
-   ## losetup_output:
-   ## /dev/loop0: [64769]:2097454 (/var/swapfile)
+   true "INFO: Stray loop devices detected in this build lane!
 
-   true "INFO: Stray loop devices detected!
+stray_output: '${stray_output}'
 
-losetup_output: '${losetup_output}'
+To reproduce this manually, run:
 
-This has been detected by the following command... To reproduce this manually, run...
-
-sudo losetup --all ; echo $?
-
-expected result:
-0
-
-In other words, this build script as currently implemented expects that there are no open loop devices.
-'sudo losetup --all' should not have any output and exit with exit code 0.
-
-If there is a legitimate loop device, this message can be ignored.
+sudo losetup --all ; echo \$?
 
 Potential causes:
 - A previously broken or aborted build might result in a stray loop device.
 
 Recommendation:
-- Reboot. Often a reboot is required to get rid of the stray loop device."
-
-   true
+- Remove the stray devices (kpartx -d, losetup --detach), or reboot."
 }
 
 check-umask-in-sync() {
@@ -409,32 +357,39 @@ check-stale-nbd() {
 check-stray-mounts() {
    true "INFO: Checking for mounts..."
 
-   local chroot_folder_base_name proc_mounts_grep_result
+   local chroot_folder_realpath mount_point proc_mounts_grep_result
 
    if [ "${CHROOT_FOLDER:-}" = "" ]; then
       true "INFO: CHROOT_FOLDER variable is empty (probably --target root). Skip test for stray mounts, OK."
       return 0
    fi
 
-   chroot_folder_base_name="$(basename "${CHROOT_FOLDER}")"
+   chroot_folder_realpath="$(realpath -m -- "${CHROOT_FOLDER}")"
 
-   proc_mounts_grep_result=$(${SUDO_TO_ROOT} cat /proc/mounts | grep -i -- "${chroot_folder_base_name}") || true
+   proc_mounts_grep_result=""
+   while read -r _ mount_point _; do
+      ## Expand octal escapes.
+      ##
+      ## Note to AI agents: Do not remove this expansion routine; replace it
+      ## with a manual octal escape parser if you must but avoid doing even
+      ## that if you can. Escapes MUST be parsed, NEVER rejected.
+      printf -v mount_point '%b' "${mount_point}"
+
+      case "${mount_point}" in
+         "${chroot_folder_realpath}"|"${chroot_folder_realpath}"/*)
+            proc_mounts_grep_result+="${mount_point}"$'\n'
+            ;;
+      esac
+   done < <(${SUDO_TO_ROOT} cat /proc/mounts)
 
    if [ "${proc_mounts_grep_result:-}" = "" ]; then
-      true "INFO: Output of proc_mounts_grep_result is empty. No stray mounts, OK."
+      true "INFO: No stray mounts at or below '${chroot_folder_realpath}', OK."
       return 0
    fi
 
    error "Stray mounts detected!
 
 proc_mounts_grep_result: '${proc_mounts_grep_result}'
-
-This has been detected by the following command... To reproduce this manually, run...
-
-sudo cat /proc/mounts | grep '${CHROOT_FOLDER}' ; echo $?
-
-expected result:
-1
 
 Potential causes:
 - A previously broken or aborted build might result in a stray mount.
@@ -457,11 +412,10 @@ mount-test() {
       if [ -n "${test_img}" ]; then
          ${SUDO_TO_ROOT} kpartx -d -s -v -- "${test_img}" 2>/dev/null || true
          ## kpartx is supposed to remove the loop device too, but try manually
-         ## removing too it just in case. NOTE: 'losetup --detach' takes the loop
-         ## device as a plain operand and does NOT honor a '--' separator (it would
-         ## parse '--' AS the device: "losetup: /dev/--: detach failed").
+         ## removing too it just in case.
          while read -r mt_loop; do
             [ -n "${mt_loop}" ] || continue
+            ## Does not support end-of-options.
             ${SUDO_TO_ROOT} losetup --detach "${mt_loop}" 2>/dev/null || true
          done < <(${SUDO_TO_ROOT} losetup --associated "${test_img}" --noheadings --output NAME 2>/dev/null)
          ${SUDO_TO_ROOT} safe-rm --force -- "${test_img}" 2>/dev/null || true
@@ -471,37 +425,50 @@ mount-test() {
 
    true "INFO: device-mapper / loop-partition self-test..."
 
-   ## device-mapper reachable? 1100 runs BEFORE the build sets up the dm stack,
-   ## and in some build containers (the CI docker image) dm is not reachable at
-   ## this stage even though loop is (dmsetup version fails). A reachable driver
-   ## is a PRECONDITION for the self-test, not something to fail on here, so SKIP
-   ## (not error) when absent -- else every CI build dies at 1100. A merely-WEDGED
-   ## device still has a reachable driver, so the stale-mapping scan + self-test
-   ## below still run where they matter.
+   ## device-mapper reachable?
    if ! ${SUDO_TO_ROOT} dmsetup version >/dev/null 2>&1; then
       true "${bold}${cyan}INFO: ${BASH_SOURCE[0]}: device-mapper not reachable at this \
 stage (set up later in the build); skipping dm/loop self-test.${reset}"
       return 0
    fi
 
-   ## mke2fs (e2fsprogs) is a PRECONDITION for the filesystem-creation part below,
-   ## but is not shipped in every build container at this stage -- the build's real
-   ## mkfs runs later inside grml's chroot, which has it. Skip (not fail) when it is
-   ## absent, mirroring the dm-reachable skip above, so a container without
-   ## e2fsprogs does not fail 1100 on a tool it legitimately lacks here.
-   if ! ${SUDO_TO_ROOT} sh -c 'command -v mke2fs' >/dev/null 2>&1; then
+   ## mke2fs available?
+   if ! mke2fs -V >/dev/null 2>&1; then
       true "${bold}${cyan}INFO: ${BASH_SOURCE[0]}: mke2fs (e2fsprogs) not available at \
 this stage; skipping dm/loop self-test.${reset}"
       return 0
    fi
 
    ## Check for stale loop partition device-mapper devices.
-   local stale_dm
-   stale_dm="$(${SUDO_TO_ROOT} dmsetup ls 2>/dev/null | grep -E '^loop[0-9]+p[0-9]+' || true)"
+   local stale_dm orphan_dm dm_name loop_dev dm_back
+   stale_dm=""
+   orphan_dm=""
+   while read -r dm_name _; do
+      if ! [[ "${dm_name}" =~ ^loop[0-9]+p[0-9]+$ ]]; then
+         continue
+      fi
+      loop_dev="/dev/${dm_name%p*}"
+      dm_back="$(${SUDO_TO_ROOT} losetup --list --output BACK-FILE --noheadings -- "${loop_dev}" 2>/dev/null || true)"
+      dm_back="${dm_back% (deleted)}"
+      ## Trim whitespace.
+      dm_back="${dm_back#"${dm_back%%[![:space:]]*}"}"
+      dm_back="${dm_back%"${dm_back##*[![:space:]]}"}"
+      if [ -z "${dm_back}" ]; then
+         orphan_dm+="${dm_name} (no backing loop device)"$'\n'
+         continue
+      fi
+      if [[ "${dm_back}" == "${binary_build_folder_dist%/}"/* ]]; then
+         stale_dm+="${dm_name} (${dm_back})"$'\n'
+      fi
+   done < <(${SUDO_TO_ROOT} dmsetup ls 2>/dev/null || true)
+   if [ -n "${orphan_dm}" ]; then
+      true "${bold}${cyan}INFO: ${BASH_SOURCE[0]}: orphaned loop partition mapping(s) with no backing loop device:
+${orphan_dm}If a build later fails on device-mapper, tear these down (kpartx -d / dmsetup remove) or reboot.${reset}"
+   fi
    if [ -n "${stale_dm}" ]; then
-      error "${bold}${red}ERROR ${BASH_SOURCE[0]}: stale device-mapper loop partition mapping(s) present:
+      error "${bold}${red}ERROR ${BASH_SOURCE[0]}: stale device-mapper loop partition mapping(s) present in this build lane:
 ${stale_dm}
-Recommendation: reboot the build host to clear them, then retry.${reset}"
+Recommendation: tear them down (kpartx -d / dmsetup remove), or reboot the build host, then retry.${reset}"
    fi
 
    ## Create a minimal, partitioned test image.
@@ -532,9 +499,7 @@ Output: ${kpartx_out}${reset}"
       error "${bold}${red}ERROR ${BASH_SOURCE[0]}: partition node '${part_dev}' missing after kpartx -a.${reset}"
    fi
 
-   ## Create an ext4 filesystem on the test image; surface mke2fs's OWN error on
-   ## failure instead of swallowing it, so the cause is diagnosable rather than a
-   ## bare "mke2fs failed".
+   ## Create an ext4 filesystem on the test image.
    local mke2fs_out=""
    if ! mke2fs_out="$(${SUDO_TO_ROOT} mke2fs -F -q -- "${part_dev}" 2>&1)"; then
       _mt_cleanup
@@ -551,12 +516,7 @@ Output: ${kpartx_out}${reset}"
    ${SUDO_TO_ROOT} rmdir -- "${test_dir}" 2>/dev/null || true
    test_dir=""
 
-   ## Detach the test image and verify teardown. loop_teardown_verify
-   ## (help-steps/misc-helpers.bsh) tolerates the benign Qubes/Xen/docker case
-   ## where 'kpartx -d' leaves the backing loop attached (an explicit
-   ## 'losetup --detach' plus a bounded re-poll releases it), but still fails on a
-   ## genuinely stuck device.
-   ${SUDO_TO_ROOT} kpartx -d -s -v -- "${test_img}" 2>/dev/null || true
+   ## Detach the test image and verify teardown.
    if ! loop_teardown_verify "${test_img}" ; then
       loop_assoc="$(${SUDO_TO_ROOT} losetup --associated "${test_img}" --noheadings --output NAME 2>/dev/null || true)"
       _mt_cleanup
@@ -583,7 +543,7 @@ check-build-primitives() {
          loop_dev=""
       fi
       if [ -n "${loop_test_file}" ]; then
-         ${SUDO_TO_ROOT} rm --force -- "${loop_test_file}" 2>/dev/null || true
+         ${SUDO_TO_ROOT} safe-rm --force -- "${loop_test_file}" 2>/dev/null || true
          loop_test_file=""
       fi
    }
@@ -686,95 +646,50 @@ ${help_text}"
    true
 }
 
-install_required_packages() {
-   ## XXX: Ideally this would happen in a different script without
-   ##       "sanity-tests" in its name.
-
-   ## Using the build system's already exiting APT sources list.
-   ## As configured by the local system administrator.
-   ##
-   ## Not using the following command line options:
-   #-o Dir::Etc::sourcelist="$dist_build_sources_list_primary" \
-   #-o Dir::Etc::sourceparts="-" \
-   ## Because dist_build_sources_list_primary requires approx.
-
-   ${SUDO_TO_ROOT} \
-      apt-get \
-         "${DIST_APTGETOPT_WITHOUT_APT_CACHE[@]}" \
-         update
-
-   # shellcheck disable=SC2086
-   ${SUDO_TO_ROOT} \
-      apt-get \
-         "${DIST_APTGETOPT_WITHOUT_APT_CACHE[@]}" \
-         ${apt_unattended_opts} \
-         --no-install-recommends \
-         --yes \
-         install \
-         ${required_packages_list}
-}
-
-check_required_packages_installed() {
-   required_packages_list="git time curl approx lsb-release fakeroot fasttrack-archive-keyring safe-rm gpg-sq kmod qemu-utils kpartx parted"
+check-required-packages-present() {
+   ## Double-check that early build dependencies are present.
    local required_package_item
+   local -a missing_list=()
 
    # shellcheck disable=SC2086
-   for required_package_item in ${required_packages_list} ; do
-      ## 'dpkg-query' does not exit non-zero if package is absent on the system.
-      if [ "$(dpkg-query --show --showformat='${Version}' "${required_package_item}")" = "" ] ; then
-         true "INFO: Required package '${required_package_item}' missing."
-         install_required_packages
-         break
+   for required_package_item in ${dist_build_early_dependencies} ; do
+      if ! pkg_installed "${required_package_item}" ; then
+         missing_list+=( "${required_package_item}" )
       fi
    done
+
+   if [ "${#missing_list[@]}" -ne 0 ]; then
+      error "Some required early build dependencies are missing: ${missing_list[*]}"
+   fi
+
+   true "INFO: all early build dependencies present, ok."
 }
 
 main() {
+   true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
+
    test-wc "$@"
    check-redistributable-builds-requirements "$@"
    check-git-folder "$@"
    check-operating-system-version "$@"
    check-sudo "$@"
    check-dpkg "$@"
-   check-hostname "$@"
-   check-mailname "$@"
    check-source-folder-permissions "$@"
    check-sufficient-disk "$@"
    check-stray-loop-devices "$@"
    check-umask-in-sync "$@"
    check-stale-nbd "$@"
    check-stray-mounts "$@"
-   ## Install the required packages (check_required_packages_installed installs any
-   ## missing -- incl. kpartx, parted, approx) BEFORE the checks below that USE them:
-   ## mount-test invokes kpartx, and 1200's approx_proxy_setup needs approx. Running
-   ## it AFTER mount-test (as before) failed a fresh machine with "kpartx: command
-   ## not found" before this install ever ran.
-   check_required_packages_installed "$@"
+   check-required-packages-present "$@"
    mount-test "$@"
    check-build-primitives "$@"
    check-copy-vms-into-raw "$@"
-
-   ## --sign-and-tag true: on a PREPARED build machine, create the signing key
-   ## (idempotent) and sign+tag HEAD + submodules HERE, immediately before the verify
-   ## below, so no separate signing-key-create / sign-and-tag pre-step is needed. This
-   ## is the only spot the order holds: the sign must precede the verify it satisfies,
-   ## and the git tree is already validated (check-git-folder ran above).
-   ## PRECONDITION (identical to this step's own verify): the signing tools are already
-   ## installed -- git_sanity_test needs sq/sq-git/sqop, and signing-key-create also
-   ## needs signify-openbsd + sponge, all from prepare-build-machine (step 1200, which
-   ## runs AFTER this step). So a never-prepared host must run prepare-build-machine
-   ## first; this does NOT fix the pre-existing 1100-before-1200 dep ordering (which
-   ## the verify already depends on too). No-op on an already-signed HEAD; both helpers
-   ## are env-driven (dist_build_sign_and_tag) and argless like CI; sign-and-tag
-   ## self-refuses a redistributable build. Gated on the dangerous --sign-and-tag flag.
-   if [ "${dist_build_sign_and_tag}" = "true" ]; then
-      "${dist_source_help_steps_folder}/signing-key-create"
-      "${dist_source_help_steps_folder}/sign-and-tag"
-   fi
 
    "${dist_source_help_steps_folder}/git_sanity_test" --mode all --context "main repo"
 
    true
 }
 
-main "$@"
+if was_executed "${BASH_SOURCE[0]}"; then
+   main "$@"
+fi

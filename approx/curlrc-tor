@@ -2,3 +2,7 @@
 --proto =https
 --max-time 3600
 --proxy socks5h://localhost:9050
+--retry 5
+--retry-all-errors
+--retry-connrefused
+--fail

@@ -97,6 +97,13 @@ source_date_epoch_valid() {
 value_charset_ok() {
    ## Return 0 if $1 is both non-empty and contains no characters outside of
    ## the charset specified by $2.
+   ##
+   ## Always return 1 if the charset is empty, since no possible string can
+   ## match an empty charset and the character class below would be
+   ## unterminated if we used it literally.
+   if [ -z "${2:-}" ]; then
+      return 1
+   fi
    ## shellcheck disable=SC2053
    if [ -z "${1:-}" ] || [[ "${1:-}" == *[!${2:-}]* ]]; then
       return 1
@@ -106,38 +113,29 @@ value_charset_ok() {
 
 unmount_if_mounted() {
    ## Unmount the specified path if it is a mountpoint.
-   ${SUDO_TO_ROOT} mountpoint --quiet -- "$1" || return 0
-   ${SUDO_TO_ROOT} umount --verbose -- "$1"
+   local mountpoint_rc=0
+   ${SUDO_TO_ROOT} mountpoint --quiet -- "$1" || mountpoint_rc="$?"
+   case "${mountpoint_rc}" in
+      0)
+         ## dir is a mountpoint
+         ${SUDO_TO_ROOT} umount --verbose -- "$1"
+         ;;
+      32)
+         ## dir is not a mountpoint
+         return 0
+         ;;
+      *)
+         ## 'mountpoint' error. Do not fall back to an existence check, it
+         ## can say a path doesn't exist if it does but we lack permissions to
+         ## check it.
+         return "${mountpoint_rc}"
+         ;;
+   esac
 }
 
+## Release every loop device still associated with an image, then verify the
+## image is fully detached.
 loop_teardown_verify() {
-   ## Release every loop device still associated with an image, then verify the
-   ## image is fully detached. Returns 0 when nothing is associated any more,
-   ## non-zero when a loop device remains after best-effort explicit teardown.
-   ##
-   ## Tolerates the benign case -- seen in a Qubes/Xen build VM and inside docker
-   ## -- where 'kpartx -d' reports a partition map "in use. Not removing" (a
-   ## transient straggler reference during teardown) and leaves the backing loop
-   ## device attached: an explicit 'losetup --detach' plus a bounded re-poll
-   ## releases it. A device that stays associated after the whole bounded window
-   ## is a GENUINE stuck device and still returns non-zero -- the benign tolerance
-   ## does not mask a real teardown failure. The bounded re-poll (not udev) is what
-   ## absorbs the transient reference; 'udevadm settle' is only a best-effort nudge
-   ## whose result is ignored (and during image creation it is the help-steps/udevadm
-   ## no-op shim anyway). It carries '--timeout 5' because 'udevadm settle' defaults
-   ## to a 120s timeout, which a wedged udev queue would otherwise use to blow past
-   ## this function's intended few-seconds-per-attempt bound.
-   ##
-   ## A FAILURE of 'losetup --associated' itself (sudo needs a password, losetup
-   ## missing, permission denied) is NOT the same as "nothing associated" (which
-   ## exits 0 with empty output): its non-zero exit is caught and returned as a
-   ## verification failure, never swallowed into a false "clean" -- stderr is left
-   ## visible for diagnosis.
-   ##
-   ## 'losetup --detach' takes the loop device as a plain operand and does NOT
-   ## honor a '--' end-of-options separator: util-linux parses the '--' AS the
-   ## device ("losetup: /dev/--: detach failed"). Loop device names are always
-   ## '/dev/loopN' and never begin with '-', so passing them without '--' is safe.
    local image loop_devices_output loop_devices_item attempt losetup_rc
    image="$1"
 

@@ -434,11 +434,12 @@ create_derivative_distribution_debian_packages() {
                error "unknown Architecture: in ${control_file}"
                ;;
          esac
-         ## Fast local iteration (opt-in): skip a package already published in
-         ## the local reprepro repo and not modified after that.
+         ## Fast local iteration (opt-in): skip a package whose source is unchanged
+         ## since its last build and whose built .deb is still present in the local
+         ## package output.
          if [ "${dist_build_skip_published_packages:-}" = "true" ] \
-            && ! dm_package_needs_rebuild "${item}" "${dist_build_apt_codename}" "${derivative_name_item}"; then
-            true "${cyan}INFO: Skipping up-to-date package ${base_name} (already published and not modified).${reset}"
+            && ! dm_package_needs_rebuild "${item}" "${dist_build_apt_codename}"; then
+            true "${cyan}INFO: Skipping up-to-date package ${base_name} (source unchanged and artifact present).${reset}"
             continue
          fi
          package_build_list+=("${item}")

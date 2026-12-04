@@ -104,6 +104,11 @@ export dist_build_serial_console_enable
 default_if_empty dist_build_smbios_reader "false"
 export dist_build_smbios_reader
 
+## Rebuild only packages whose source changed, reusing unchanged packages from the
+## prior build, by default.
+default_if_empty dist_build_skip_published_packages "true"
+export dist_build_skip_published_packages
+
 ## 4x3/BIOS grub theme is the build default for the sake of reproducible
 ## builds.
 default_if_empty dist_build_grub_bios_theme "true"
@@ -144,16 +149,13 @@ command -v "${git_bin}" >/dev/null
 
 #printf "%s\n" "dist_build_current_git_head: $dist_build_current_git_head"
 
-## TODO: auto retry function error handler trap lacks variables
-## such as variable DIST_APTGETOPT.
-## Would miss out on security related APT configuration options:
-## apt-get --error-on=any / -o APT::Update::Error-Mode=any
-default_if_empty dist_build_auto_retry "0"
-
-default_if_empty dist_build_wait_auto_retry "5"
-
 default_if_empty DEB_INSTALL_FOLDER "mnt/initialdeb"
 export DEB_INSTALL_FOLDER
+
+default_if_empty retry_run_default_tries "4"
+export retry_run_default_tries
+default_if_empty retry_run_default_delay "15"
+export retry_run_default_delay
 
 [ -n "${dist_build_sources_clearnet_or_onion:-}" ] || dist_build_sources_clearnet_or_onion="clearnet"
 
@@ -182,12 +184,12 @@ else
    ## Example dist_build_on_operating_system: debian
    ## Example dist_build_on_operating_system: ubuntu
 fi
-true "dist_build_on_operating_system: $dist_build_on_operating_system"
+true "dist_build_on_operating_system: ${dist_build_on_operating_system}"
 
 ## Working folder for the intermediate VirtualBox '.vdi' created by
 ## 'build-steps.d/*_create-vbox-vm'. We can't keep the vdi file in the chroot
 ## as the pbuilder chroot filesystem may be small.
-default_if_empty binary_image_vdi_dir "${HOMEVAR}/derivative-binary_vbox-workdir"
+default_if_empty binary_image_vdi_dir "${HOMEVAR}/derivative-binary_vbox-workdir${dist_build_slot:+/${dist_build_slot}}"
 ## Variable must not contain spaces to avoid cowbuilder word-splitting it.
 if [[ "${binary_image_vdi_dir}" == *[[:space:]]* ]]; then
    error "binary_image_vdi_dir must not contain whitespace (it is bind-mounted into the cowbuilder chroot and pbuilder word-splits BINDMOUNTS): '${binary_image_vdi_dir}'"

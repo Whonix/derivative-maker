@@ -4,15 +4,14 @@
 ## See the file COPYING for copying conditions.
 
 ## Static-analysis waivers: intentional word-splitting of a few command
-## variables; '$SUDO_TO_ROOT rm' of specific known runtime files (not user
-## paths). The deliberate 'set +o errexit' toggle (pre's retry/exception mode,
-## documented below) carries the R-011 waiver at the toggle itself.
+## variables, arithmetic style, '$SUDO_TO_ROOT rm' of specific known runtime
+## files.
 # shellcheck disable=SC2086,SC2004
 ## style-ok: no-safe-rm
 
 ## ERR path:
 ##   exception_handler_general | exception_handler_unchroot_unmount | exception_handler_unmount
-##   -> exception_handler_process_shared -> function_trace -> process_backtrace -> exception_handler_shell -> exception_handler_retry -> exception_handler_maybe_exit
+##   -> exception_handler_process_shared -> function_trace -> process_backtrace -> exception_handler_shell -> exception_handler_maybe_exit
 ## INT/TERM path:
 ##   exception_handler_signal -> variant cleanup -> exit 128+signum
 
@@ -70,27 +69,31 @@ source "${HELPER_SCRIPTS_PATH}/usr/libexec/helper-scripts/trace.bsh"
 ## Debugging.
 #xtrace_restore
 
-## Keep xtrace on if '--debug' was passed; otherwise silence it. Cannot be
-## moved to help-steps/parse-cmd because parse-cmd runs later.
-if ! printf '%s\n' "${@:-}" | grep --fixed-strings -- "--debug" &>/dev/null; then
+## Keep xtrace on if '--debug true' was passed; otherwise silence it. Cannot
+## be moved to help-steps/parse-cmd because parse-cmd runs later.
+dist_build_debug_cli=""
+dist_build_debug_prev=""
+for dist_build_debug_arg in "${@}"; do
+   if [ "${dist_build_debug_prev}" = "--debug" ]; then
+      dist_build_debug_cli="${dist_build_debug_arg}"
+   fi
+   dist_build_debug_prev="${dist_build_debug_arg}"
+done
+unset dist_build_debug_prev dist_build_debug_arg
+
+if [ ! "${dist_build_debug_cli}" = "true" ]; then
    if test -o xtrace ; then
       true "\
-${BASH_SOURCE[0]} INFO: Disabling verbose/debug output (xtrace) (set +x). For more verbose output add the following build option: --debug"
+${BASH_SOURCE[0]} INFO: Disabling verbose/debug output (xtrace) (set +x). For more verbose output add the following build option: --debug true"
       xtrace_off
    fi
 fi
 
 ## Resolve build interactivity once, with precedence:
-##   0. retry-max 0:   fail-fast, always non-interactive (the continue/retry
-##                     menu cannot resume under errexit anyway).
 ##   1. command line:  --interactive true|false
 ##   2. environment:   dist_build_interactive (export before sourcing pre)
 ##   3. auto-detect:   interactive only with a TTY on both stdin and stdout
 ##                     and not under CI; otherwise non-interactive.
-## help-steps/parse-cmd is the authoritative validator of the --interactive
-## value; this early scan (mirroring the --debug handling above) makes the
-## value available before parse-cmd runs, e.g. for the error-handler menu.
-## Sub-steps that source pre without the flag inherit the exported value.
 dist_build_interactive_cli=""
 dist_build_interactive_prev=""
 for dist_build_interactive_arg in "${@}"; do
@@ -135,10 +138,10 @@ args=()
 ## Cleanup callbacks registered via 'exception_handler_register_cleanup'.
 exception_handler_cleanup_functions=()
 
-## Wrapper that runs a command as the init process of a private PID
-## namespace. When the command exits, the kernel SIGKILLs every process
-## still alive in the namespace.
-[ -v UNSHARE_PID_NS ] || UNSHARE_PID_NS="unshare --pid --fork --kill-child --"
+## Wrapper that runs a command as the init process of a private PID + mount
+## namespace. When the command exits, the kernel SIGKILLs every process still
+## alive in the namespace.
+[ -v UNSHARE_PID_NS ] || UNSHARE_PID_NS="unshare --pid --fork --kill-child --mount --propagation slave --"
 export UNSHARE_PID_NS
 
 ## output_cmd_set is sourced from helper-scripts (xtrace.bsh) at the
@@ -203,51 +206,6 @@ exit code ${interactive_chroot_shell_bash_exit_code}, cleanup and exit as reques
    fi
 }
 
-exception_handler_retry() {
-   if [ ! "${dist_build_dispatch_before_retry:-}" = "" ]; then
-      "${output_cmd[@]}" "${cyan}${bold}INFO: dispatch before retry (--retry-before)...: ${dist_build_dispatch_before_retry} ${reset}"
-      dist_build_dispatch_before_retry_exit_code="0"
-      eval ${dist_build_dispatch_before_retry} || { dist_build_dispatch_before_retry_exit_code="$?" ; true; };
-      if [ "${dist_build_dispatch_before_retry_exit_code:-}" = "0" ]; then
-         "${output_cmd[@]}" "${cyan}${bold}INFO: dispatch before retry (--retry-before) exit code was 0, ok. ${reset}"
-      else
-         "${output_cmd[@]}" "${red}${bold}INFO: dispatch before retry (--retry-before) non-zero exit code: ${dist_build_dispatch_before_retry_exit_code} ${reset}"
-      fi
-   else
-      "${output_cmd[@]}" "INFO: Skipping dist_build_dispatch_before_retry (--retry-before), because empty, ok."
-   fi
-
-   "${output_cmd[@]}" "${cyan}${bold}INFO: Retrying last_failed_bash_command...: ${last_failed_bash_command} ${reset}"
-   retry_last_failed_bash_command_exit_code="0"
-   ${last_failed_bash_command} || { retry_last_failed_bash_command_exit_code="$?" ; true; };
-   if [ "${retry_last_failed_bash_command_exit_code:-}" = "0" ]; then
-      "${output_cmd[@]}" "${cyan}${bold}INFO: Retry succeeded. exit code of last_failed_bash_command: ${retry_last_failed_bash_command_exit_code} ${reset}"
-      unset dist_build_auto_retry_counter
-   else
-      "${output_cmd[@]}" "${red}${bold}INFO: Retry failed. exit code of last_failed_bash_command: ${retry_last_failed_bash_command_exit_code} ${reset}"
-      last_failed_exit_code="${retry_last_failed_bash_command_exit_code}"
-   fi
-
-   if [ ! "${dist_build_dispatch_after_retry:-}" = "" ]; then
-      "${output_cmd[@]}" "${cyan}${bold}INFO: dispatch after retry (--retry-after)...: ${dist_build_dispatch_after_retry} ${reset}"
-      dist_build_dispatch_after_retry_exit_code="0"
-      eval ${dist_build_dispatch_after_retry} || { dist_build_dispatch_after_retry_exit_code="$?" ; true; };
-      if [ "${dist_build_dispatch_after_retry_exit_code:-}" = "0" ]; then
-         "${output_cmd[@]}" "${cyan}${bold}INFO: dispatch after retry (--retry-after) exit code was 0, ok. ${reset}"
-      else
-         "${output_cmd[@]}" "${red}${bold}INFO: dispatch after retry (--retry-after) non-zero exit code: ${dist_build_dispatch_after_retry_exit_code} ${reset}"
-      fi
-   else
-      "${output_cmd[@]}" "INFO: Skipping dist_build_dispatch_after_retry (--retry-after), because empty, ok."
-   fi
-
-   if [ "${retry_last_failed_bash_command_exit_code:-}" = "0" ]; then
-      return 0
-   else
-      exception_handler_process_shared "NONE_(called_by_exception_handler_retry)"
-   fi
-}
-
 exception_handler_process_shared() {
    last_script="$0"
    ## $1 contains trap signal type.
@@ -258,8 +216,6 @@ exception_handler_process_shared() {
    trap_signal_type_last="$1"
    dist_build_error_counter="$(( dist_build_error_counter + 1 ))"
    benchmark_took_time="$(benchmark_format "${SECONDS}")"
-   local first
-   read -r first _ <<< "${last_failed_bash_command}" || true
 
    ## process_backtrace and function_trace print their result to
    ## stdout; capture into a local before referencing in the report.
@@ -272,7 +228,7 @@ ${cyan}${bold}############################################################${rese
 ${red}${bold}ERROR detected in script!: ${under}${last_script}${eunder}${reset}
 
 ${blue}${bold}#####${reset}
-${blue}${bold}User Help Message 2/2:${reset}
+${blue}${bold}User Help Message 1/2:${reset}
 
 ${cyan}Please READ this message carefully.${reset}
 
@@ -300,40 +256,9 @@ ${cyan}${bold}############################################################${rese
 
    unset error_reason
 
-   ## INT and TERM no longer reach this function - exception_handler_signal
-   ## (installed via exception_handler_setup) handles them directly. The
-   ## only signal types that can reach here are "ERR" (from the trap) and
-   ## "NONE_(called_by_exception_handler_retry)" (from the retry recursion).
-
-   #"${output_cmd[@]}" "INFO: trap_signal_type_last: $trap_signal_type_last, considering auto retry..."
-   if [ ! "${dist_build_auto_retry:-}" = "0" ]; then
-      if [ "${dist_build_auto_retry_counter:-}" = "" ] \
-         || [[ "${dist_build_auto_retry_counter:-}" = *[!0-9]* ]]; then
-         dist_build_auto_retry_counter="1"
-      fi
-      [ -n "${dist_build_auto_retry:-}" ] || dist_build_auto_retry="2"
-      [ -n "${dist_build_wait_auto_retry:-}" ] || dist_build_wait_auto_retry="5"
-      if [ "${first:-}" = "fatal_error_no_retry" ]; then
-         "${output_cmd[@]}" 'INFO: No auto retry, last_failed_bash_command is "fatal_error_no_retry".'
-      elif [ "${dist_build_auto_retry_counter:-0}" -gt "${dist_build_auto_retry}" ]; then
-         "${output_cmd[@]}" "${cyan}${bold}INFO: Auto retried (--retry-max) already ${dist_build_auto_retry} times. No more auto retry. ${reset}"
-      else
-         "${output_cmd[@]}" "${cyan}${bold}INFO: Auto retry attempt number: ${dist_build_auto_retry_counter}. Max retry attempts: ${dist_build_auto_retry} (--retry-max). Auto retry... ${reset}"
-         dist_build_auto_retry_counter="$(( ${dist_build_auto_retry_counter} + 1 ))"
-         if [ ! "${dist_build_wait_auto_retry:-}" = "0" ]; then
-            "${output_cmd[@]}" "${cyan}${bold}INFO: Waiting (--retry-wait) ${dist_build_wait_auto_retry} seconds before auto retry... ${reset}"
-            sleep "${dist_build_wait_auto_retry}" &
-            wait "$!"
-         fi
-         ignore_error="true"
-         error_handler_do_retry="true"
-         exception_handler_retry
-         return 0
-      fi
-   else
-      "${output_cmd[@]}" "INFO: dist_build_auto_retry set to ${dist_build_auto_retry} (--retry-max). No auto retry."
-   fi
-   unset dist_build_auto_retry_counter
+   ## INT and TERM do not reach this function - exception_handler_signal
+   ## (installed via exception_handler_setup) handles them directly. The only
+   ## signal type that can reach here is "ERR" (from the trap).
 
    while true; do
       ## Default.
@@ -346,13 +271,17 @@ ${cyan}${bold}############################################################${rese
          "${output_cmd[@]}" "INFO: using non-interactive error handler."
          break
       else
-         if [ -t "0" ] && [ -t "1" ]; then
+         ## Only stdin must be connected to a terminal for the interactive
+         ## error handler to be functional. Devs may tee log output to a file
+         ## during an interactive build, so testing if stdout is connected to
+         ## a terminal breaks things.
+         if [ -t "0" ]; then
             "${output_cmd[@]}" "INFO: stdin and stdout connected to terminal, using interactive error handler."
             "${output_cmd[@]}" "\
 ${red}${bold}ERROR: An issue in ${under}$0${eunder} has been detected!${reset}
 
 ${blue}${bold}#####${reset}
-${blue}${bold}User Help Message 1/2:${reset}
+${blue}${bold}User Help Message 2/2:${reset}
 
 ${cyan}Please READ this message carefully.${reset}
 
@@ -364,12 +293,11 @@ Regrettably, assistance cannot be provided without the aforementioned details.
 
 Options:
 
-Choose ${under}either${eunder} option A), B), C) ${under}or${eunder} D).
+Choose ${under}either${eunder} option A), B) ${under}or${eunder} C).
 
  - A) Press ${blue}${bold}c${reset} and press enter to bypass this error and continue with the build. (For Developers Only!) (Strongly discouraged for regular users as it may lead to unstable builds! Please refrain from reporting any issues encountered subsequently!)
- - B) Press ${blue}${bold}r${reset} and enter to retry.
- - C) Press ${blue}${bold}s${reset} and enter to initiate a chroot interactive shell. (For Developers Only!)
- - D) Press ${blue}${bold}a${reset} and enter to abort.${reset}
+ - B) Press ${blue}${bold}s${reset} and enter to initiate a chroot interactive shell. (For Developers Only!)
+ - C) Press ${blue}${bold}a${reset} and enter to abort.${reset}
 ${blue}${bold}#####${reset}"
 
             read -r -p "Answer? " answer
@@ -378,17 +306,11 @@ ${blue}${bold}#####${reset}"
             break
          fi
       fi
-      error_handler_do_retry=""
       if [ "${answer:-}" = "continue" ] || [ "${answer:-}" = "c" ]; then
          ignore_error="true"
          break
       elif [ "${answer:-}" = "s" ] || [ "${answer:-}" = "shell" ]; then
          exception_handler_shell
-         break
-      elif [ "${answer:-}" = "r" ] || [ "${answer:-}" = "retry" ]; then
-         ignore_error="true"
-         error_handler_do_retry="true"
-         exception_handler_retry
          break
       elif [ "${answer:-}" = "a" ]; then
          ignore_error="false"
@@ -406,12 +328,6 @@ if [ "${dist_build_error_counter:-}" = "" ] \
 fi
 
 exception_handler_maybe_exit() {
-   if [ "${error_handler_do_retry:-}" = "true" ]; then
-      if [ "${retry_last_failed_bash_command_exit_code:-}" = "0" ]; then
-         true "INFO (${FUNCNAME[0]}): auto retry succeeded. Will not exit. Continue."
-         return 0
-      fi
-   fi
    if [ "${ignore_error:-}" != "true" ]; then
       ## Remove lockfile for systemcheck
       rm --force "/run/package_manager_lock"
@@ -423,7 +339,7 @@ exception_handler_maybe_exit() {
       else
          "${output_cmd[@]}" "${red}${bold}You have chosen to ignore this error. Your build may be unstable!
 This is recommended against unless you know what you are doing. Do not report
-bugs, that are a result of this! Please press enter to continue. ${reset}"
+bugs, that are a result of this!${reset}"
       fi
    else
       ## Do not unset the EXIT trap, exithandler runs registered cleanups.
@@ -541,7 +457,7 @@ exception_handler_unmount() {
 }
 
 ## Simple signal (INT/TERM) handler. Unlike the ERR path this does not
-## retry, does not open an interactive menu, and does not recurse.
+## open an interactive menu and does not recurse.
 exception_handler_signal() {
    local signal kind signum exit_code
    signal="$1"
@@ -564,7 +480,6 @@ exception_handler_signal() {
    ## 'true': already exiting, so a failing cleanup step must not mask the
    ## signal.
    exception_handler_cleanup_run "${kind}" "tolerate-failure"
-   exception_handler_run_registered_cleanups "tolerate-failure"
    "${output_cmd[@]}" "${red}${bold}INFO: Exiting $0 due to signal ${signal} with exit code ${exit_code}.${reset}"
    "${output_cmd[@]}" "${cyan}${bold}############################################################${reset}"
    ## Do not unset the EXIT trap, exithandler runs registered cleanups.
@@ -643,7 +558,7 @@ root_check() {
          return 0
       fi
       "${output_cmd[@]}" "${red}${bold}ERROR: This must NOT be run as root (sudo)!${reset}"
-      "${output_cmd[@]}" "${red}${bold}       Export 'dist_build_allow_root=true' to override (CI / container use only).${reset}"
+      "${output_cmd[@]}" "${red}${bold}       Consider using help-steps/run-as-user to drop to an unprivileged user.${reset}"
       exit 1
    fi
    true "INFO: Script running as non-root, ok."
@@ -658,7 +573,6 @@ root_check() {
       "${output_cmd[@]}" "${bold}INFO: Please enter sudo password.${reset}"
       ## sudo password prompt
       ## overwrite with '|| true' so sudo prompts only once (with the sudo default allowed retries).
-      ## Avoiding the built-in auto retry in this script. Validation happens below.
       sudo --validate || true
       "${output_cmd[@]}" "INFO: Running 'sudo --non-interactive -- test -d /usr' to test if sudo password prompt succeeded..."
       if sudo --non-interactive -- test -d /usr ; then

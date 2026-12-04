@@ -3,6 +3,9 @@
 ## Copyright (C) 2012 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
+## style-ok: no-strict -- 'pre' intentionally disables errexit, it must not be
+## turned back on.
+
 ## Intentional, throughout this file: a leading '$' on variables already in
 ## arithmetic context (e.g. $(( ${x} + 1 ))) is a harmless style choice.
 # shellcheck disable=SC2004
@@ -10,7 +13,7 @@
 # shellcheck source=../packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
 
 #set -x
-set -o errexit
+#set -o errexit
 set -o nounset
 set -o pipefail
 set -o errtrace
@@ -20,7 +23,11 @@ export LC_ALL=C
 
 HELPER_SCRIPTS_PATH="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/../packages/kicksecure/helper-scripts"
 export HELPER_SCRIPTS_PATH
-source "${HELPER_SCRIPTS_PATH}/usr/libexec/helper-scripts/check_runtime.bsh"
+source "${HELPER_SCRIPTS_PATH}/usr/libexec/helper-scripts/check_runtime.bsh" || true
+if ! declare -F was_executed >/dev/null; then
+  printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+  exit 1
+fi
 
 if was_executed "${BASH_SOURCE[0]}"; then
    parse_cmd_was_sourced='false'
@@ -163,7 +170,7 @@ Optional Parameters:
   --build-slot [name]      : Build under derivative-binary/<name> so multiple builds can run
                              concurrently. Name chars: [A-Za-z0-9_-]. Default: unset.
   --connection [option]    : Select 'clearnet' for clearnet apt sources or 'onion' for onion apt sources.
-  --repo [true|false]      : Enable or disable derivative remote repository (default: false).
+  --repo [true|false]      : Enable or disable the derivative remote repository. Mandatory when building an image.
 
 Environment Variables:
   - flavor_meta_packages_to_install: Define meta packages to be installed.
@@ -199,19 +206,15 @@ Advanced Options:
   --smbios-reader [true|false]    : DANGEROUS, DO NOT USE. Allow injecting kernel parameters via the SMBIOS serial number field. This will allow attackers with physical access to inject arbitrary kernel parameters into the boot process! Only useful for CI and AI agents.
   --sanity-tests [true|false]     : Enable or disable chroot script sanity tests for faster build speed (default: false).
   --only-packages 'p1 p2'         : Rebuild only listed packages into the persistent local repo, reuse the rest from the prior build.
-  --skip-packages                 : Skip package building entirely and reuse the whole local package repo from the prior build.
-  --skip-published-packages       : Rebuild only packages that changed since the last build, reuse unchanged packages from the prior build.
+  --skip-packages [true|false]    : Skip package building entirely and reuse the whole local package repo from the prior build.
+  --skip-published-packages [true|false] : Rebuild only packages that changed since the last build, reusing unchanged packages from the prior build (default: true).
   --package-jobs N                : Build up to N derivative packages concurrently. Default: 1.
-  --skip-prepare-build-machine    : Skip build-steps.d/*_prepare-build-machine. Only safe when the build machine was already prepared by an earlier run in the same session.
-  --skip-cowbuilder-setup         : Skip build-steps.d/*_cowbuilder-setup. Only safe when the cowbuilder chroot was already created by an earlier run in the same session.
-  --reproducible-dist-build-version : DANGEROUS, DO NOT USE. Drops the '-<n>-g<commit>' version suffix on builds from untagged commits. This will result in the built image carrying a misleading version number! Only useful for AI agents, for reproducing CI-built images outside of CI. Humans should tolerate the version suffix or create a release tag.
-  --reuse-cowbuilder-base         : Reuse an already-present cowbuilder base chroot instead of rebuilding it, if one exists.
-  --skip-local-dependencies       : Skip build-steps.d/*_local-dependencies. Only safe when the local dependencies were already installed by an earlier run in the same session.
+  --skip-prepare-build-machine [true|false] : Skip build-steps.d/*_prepare-build-machine. Only safe when the build machine was already prepared by an earlier run in the same session.
+  --skip-cowbuilder-setup [true|false] : Skip build-steps.d/*_cowbuilder-setup. Only safe when the cowbuilder chroot was already created by an earlier run in the same session.
+  --reproducible-dist-build-version [true|false] : DANGEROUS, DO NOT USE. Drops the '-<n>-g<commit>' version suffix on builds from untagged commits. This will result in the built image carrying a misleading version number! Only useful for AI agents, for reproducing CI-built images outside of CI. Humans should tolerate the version suffix or create a release tag.
+  --reuse-cowbuilder-base [true|false] : Reuse an already-present cowbuilder base chroot instead of rebuilding it, if one exists.
+  --skip-local-dependencies [true|false] : Skip build-steps.d/*_local-dependencies. Only safe when the local dependencies were already installed by an earlier run in the same session.
   --base-image-role <create|consume> : Creates or reuses a shared base image for building multiple images quicker. Mainly useful for building release images.
-  --retry-max [attempts]          : Set maximum retry attempts. (default: 2)
-  --retry-wait [seconds]          : Set wait time between retry attempts.
-  --retry-before [script]         : Specify a script to run before retry. [default: none)
-  --retry-after [script]          : Specify a script to run after retry. [default: none)
   --allow-uncommitted [true|false]: Permit builds with uncommitted changes (default: false).
   --allow-untagged [true|false]   : Permit builds from non-tagged sources (default: false).
   --allow-unsigned [true|false]   : Skip git_sanity_test commit-signature verification (default: false).
@@ -223,8 +226,9 @@ Advanced Options:
   --arch [architecture]           : Set architecture (pick one of the following)
     ${architecture_all_list[*]}
     (Note: amd64 also works with most Intel CPUs.)
-  --debug                         : Does not disable verbose/debug (xtrace) during help-steps pre, variables and parse-cmd.
+  --debug [true|false]            : Does not disable verbose/debug (xtrace) during help-steps pre, variables and parse-cmd.
   --dry-run [true|false]          : Does not actually build real images. Just an empty text file. Useful for debugging dm-prepare-release script.
+  --simulate-upload [true|false]  : Run through the entire image upload process except for the upload itself.
   --unsupported-os [true|false]   : Skip the build-host operating system / codename sanity check. NOT for release builds; for dev / AI / CI smoke tests on non-Debian hosts only.
 
 For VMs only:
@@ -237,7 +241,7 @@ Configuration Files:
 
 Miscellaneous:
   --unsafe-io [true|false]        : Toggle unsafe IO options (default: false).
-  --interactive [true|false]      : Force interactive (continue/retry menus) or non-interactive mode. Default: auto-detect (TTY on stdin and stdout, and not CI).
+  --interactive [true|false]      : Force interactive (error menu) or non-interactive mode. Default: auto-detect (TTY on stdin and stdout, and not CI).
   --freedom [true|false]          : Choose between pure or impure builds (required for host builds).
   --tb [none|closed|open]         : Configure Tor Browser installation options (default: open).
   none: Do not install Tor Browser.
@@ -413,28 +417,28 @@ dist_build_one_parse_cmd() {
                shift 2
                ;;
            --vmram)
-               export VMRAM="${2:-}"
-               shift 2
-               if [ "${VMRAM:-}" = "" ]; then
+               if [ -z "${2:-}" ]; then
                   printf '%s\n' "${red}${bold}ERROR: You forgot to specify how much MB to use for --vmram.${reset}"
                   exit 1
                fi
+               export VMRAM="${2}"
+               shift 2
                ;;
            --vram)
-               export VRAM="${2:-}"
-               shift 2
-               if [ "${VRAM:-}" = "" ]; then
+               if [ -z "${2:-}" ]; then
                   printf '%s\n' "${red}${bold}ERROR: You forgot to specify how much MB to use for --vram.${reset}"
                   exit 1
                fi
+               export VRAM="${2}"
+               shift 2
                ;;
            --vmsize)
-               export VMSIZE="${2:-}"
-               shift 2
-               if [ "${VMSIZE:-}" = "" ]; then
+               if [ -z "${2:-}" ]; then
                   printf '%s\n' "${red}${bold}ERROR: You forgot to specify how much GB to use for --vmsize.${reset}"
                   exit 1
                fi
+               export VMSIZE="${2}"
+               shift 2
                ;;
            --freshness)
                if [ "${2:-}" = "frozen" ]; then
@@ -493,14 +497,28 @@ dist_build_one_parse_cmd() {
                fi
                shift 2
                ;;
-           ## TODO
            --testing-frozen-sources)
-               export dist_build_sources_list_primary="build_sources/debian_testing_frozen.sources"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_use_frozen_testing_sources='true'
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_use_frozen_testing_sources='false'
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --testing-frozen-sources are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --debug)
-               ## Implemented in help-steps/pre. Cannot be implemented here, because it runs too late.
-               shift
+               ## Parsed early by help-steps/pre, just validate it here.
+               if [ "${2:-}" = "true" ]; then
+                  true "${cyan}INFO: --debug true: verbose/debug (xtrace) output enabled.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  true "${cyan}INFO: --debug false: verbose/debug (xtrace) output disabled.${reset}"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --debug are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --arch)
                if [ "${2:-}" = "" ]; then
@@ -628,19 +646,37 @@ dist_build_one_parse_cmd() {
                shift 2
                ;;
            --only-packages)
-               export dist_build_only_packages="${2:-}"
+               if [ "$#" -lt 2 ]; then
+                  printf '%s\n' "${red}${bold}ERROR: --only-packages requires a package list.${reset}"
+                  exit 1
+               fi
+               export dist_build_only_packages="${2}"
                true "${cyan}INFO: --only-packages: rebuilding only '${dist_build_only_packages}', reusing the rest.${reset}"
                shift 2
                ;;
            --skip-packages)
-               export dist_build_skip_packages="true"
-               true "${cyan}INFO: --skip-packages: reusing the existing local package repo.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_skip_packages="true"
+                  true "${cyan}INFO: --skip-packages: reusing the existing local package repo.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_skip_packages="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --skip-packages are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --skip-published-packages)
-               export dist_build_skip_published_packages="true"
-               true "${cyan}INFO: --skip-published-packages: rebuilding only changed packages.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_skip_published_packages="true"
+               elif [ "${2:-}" = "false" ]; then
+                  true "${cyan}INFO: Published package skip disabled.${reset}"
+                  export dist_build_skip_published_packages="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --skip-published-packages are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --package-jobs)
                export dist_build_package_jobs="${2:-}"
@@ -652,25 +688,53 @@ dist_build_one_parse_cmd() {
                shift 2
                ;;
            --skip-prepare-build-machine)
-               export dist_build_skip_prepare_build_machine="true"
-               true "${cyan}INFO: --skip-prepare-build-machine: not preparing build machine.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_skip_prepare_build_machine="true"
+                  true "${cyan}INFO: --skip-prepare-build-machine: not preparing build machine.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_skip_prepare_build_machine="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --skip-prepare-build-machine are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --skip-cowbuilder-setup)
-               export dist_build_skip_cowbuilder_setup="true"
-               true "${cyan}INFO: --skip-cowbuilder-setup: not building a new cowbuilder chroot.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_skip_cowbuilder_setup="true"
+                  true "${cyan}INFO: --skip-cowbuilder-setup: not building a new cowbuilder chroot.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_skip_cowbuilder_setup="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --skip-cowbuilder-setup are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --reproducible-dist-build-version)
                error_dangerous_option_maybe '--reproducible-dist-build-version'
-               export dist_build_version_reproducible="true"
-               true "${cyan}INFO: --reproducible-dist-build-version: version will be normalized to the nearest tag.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_version_reproducible="true"
+                  true "${cyan}INFO: --reproducible-dist-build-version: version will be normalized to the nearest tag.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_version_reproducible="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --reproducible-dist-build-version are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --reuse-cowbuilder-base)
-               export dist_build_reuse_cowbuilder_base="true"
-               true "${cyan}INFO: --reuse-cowbuilder-base: reusing an existing cowbuilder base if present.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_reuse_cowbuilder_base="true"
+                  true "${cyan}INFO: --reuse-cowbuilder-base: reusing an existing cowbuilder base if present.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_reuse_cowbuilder_base="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --reuse-cowbuilder-base are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --base-image-role)
                case "${2:-}" in
@@ -686,9 +750,16 @@ dist_build_one_parse_cmd() {
                shift 2
                ;;
            --skip-local-dependencies)
-               export dist_build_skip_local_dependencies="true"
-               true "${cyan}INFO: --skip-local-dependencies: reusing already installed local dependencies.${reset}"
-               shift
+               if [ "${2:-}" = "true" ]; then
+                  export dist_build_skip_local_dependencies="true"
+                  true "${cyan}INFO: --skip-local-dependencies: reusing already installed local dependencies.${reset}"
+               elif [ "${2:-}" = "false" ]; then
+                  export dist_build_skip_local_dependencies="false"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --skip-local-dependencies are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               shift 2
                ;;
            --sanity-tests)
                if [ "${2:-}" = "true" ]; then
@@ -704,32 +775,25 @@ dist_build_one_parse_cmd() {
                shift 2
                ;;
            --file-system)
-               export dist_build_file_system="${2:-}"
+               if [ "$#" -lt 2 ]; then
+                  printf '%s\n' "${red}${bold}ERROR: --file-system requires a filesystem type.${reset}"
+                  exit 1
+               fi
+               export dist_build_file_system="${2}"
                shift 2
                ;;
            --hostname)
-               export dist_build_hostname="${2:-}"
-               shift 2
-               ;;
-           --retry-max)
-               export dist_build_auto_retry="${2:-}"
-               shift 2
-               ;;
-           --retry-wait)
-               export dist_build_wait_auto_retry="${2:-}"
-               shift 2
-               ;;
-           --retry-before)
-               export dist_build_dispatch_before_retry="${2:-}"
-               shift 2
-               ;;
-           --retry-after)
-               export dist_build_dispatch_after_retry="${2:-}"
+               if [ "$#" -lt 2 ]; then
+                  printf '%s\n' "${red}${bold}ERROR: --hostname requires a hostname.${reset}"
+                  exit 1
+               fi
+               export dist_build_hostname="${2}"
                shift 2
                ;;
            --allow-untagged)
                if [ "${2:-}" = "false" ]; then
                   true "${cyan}INFO: Would stop if building from untagged commits.${reset}"
+                  export dist_build_ignore_untagged="false"
                elif [ "${2:-}" = "true" ]; then
                   true "${cyan}INFO: Would build from untagged commits.${reset}"
                   export dist_build_ignore_untagged="true"
@@ -742,7 +806,13 @@ dist_build_one_parse_cmd() {
            --allow-uncommitted)
                if [ "${2:-}" = "false" ]; then
                   true "${cyan}INFO: Would stop if uncommitted changes detected.${reset}"
+                  export dist_build_ignore_uncommitted="false"
                elif [ "${2:-}" = "true" ]; then
+                  ## Do not allow AI to build with uncommitted changes. Allow
+                  ## humans to opt into this behavior.
+                  if [ "${CLAUDECODE:-}" = "1" ] || [ "${dist_build_forbid_allow_uncommitted:-}" = "true" ]; then
+                     error "${bold}${red}ERROR: building with uncommitted changes is forbidden for AI sessions or under dist_build_forbid_allow_uncommitted=true. AI models should commit their changes so the working tree is clean.${reset}"
+                  fi
                   true "${cyan}INFO: Would ignore if uncommitted changes detected.${reset}"
                   export dist_build_ignore_uncommitted="true"
                else
@@ -843,6 +913,8 @@ dist_build_one_parse_cmd() {
                ;;
            --unsafe-io)
                if [ "${2:-}" = "false" ]; then
+                  dist_build_unsafe_io="false"
+                  export dist_build_unsafe_io
                   true "${cyan}INFO: Not using unsafe io.${reset}"
                elif [ "${2:-}" = "true" ]; then
                   dist_build_unsafe_io="true"
@@ -912,6 +984,20 @@ dist_build_one_parse_cmd() {
                export build_dry_run
                shift 2
                ;;
+           --simulate-upload)
+               if [ "${2:-}" = "false" ]; then
+                  dist_build_simulate_upload="false"
+                  true "${cyan}INFO: ${under}not${eunder} simulating upload.${reset}"
+               elif [ "${2:-}" = "true" ]; then
+                  dist_build_simulate_upload="true"
+                  true "${cyan}INFO: ${under}Will${eunder} simulate upload.${reset}"
+               else
+                  printf '%s\n' "${red}${bold}ERROR: supported options for --simulate-upload are 'true' or 'false'.${reset}"
+                  exit 1
+               fi
+               export dist_build_simulate_upload
+               shift 2
+               ;;
            --unsupported-os)
                ## Bypass the build-steps.d/1100_sanity-tests
                ## check-operating-system-version error. Useful when
@@ -948,11 +1034,19 @@ dist_build_one_parse_cmd() {
                shift 2
                ;;
             -t|--tag)
-               target_tag="${2:-}"
+               if [ "$#" -lt 2 ]; then
+                  printf '%s\n' "${red}${bold}ERROR: -t/--tag requires a tag.${reset}"
+                  exit 1
+               fi
+               target_tag="${2}"
                shift 2
                ;;
             -r|--ref)
-               target_ref="${2:-}"
+               if [ "$#" -lt 2 ]; then
+                  printf '%s\n' "${red}${bold}ERROR: -r/--ref requires a branch or ref.${reset}"
+                  exit 1
+               fi
+               target_ref="${2}"
                shift 2
                ;;
             -u|--update-only)
@@ -1190,6 +1284,10 @@ Build '--target iso' with a supported arch, or choose a different '--target'.${r
          export build_dry_run
          true "${BASH_SOURCE[0]} INFO: CI='${CI:-}', cross-build of dist_build_flavor='${dist_build_flavor:-}', therefore setting: build_dry_run='${build_dry_run:-}'"
       fi
+   fi
+
+   if [ "${dist_build_use_frozen_testing_sources:-}" = 'true' ]; then
+      export dist_build_sources_list_primary="build_sources/debian_testing_frozen.sources"
    fi
 }
 

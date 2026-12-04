@@ -3,7 +3,8 @@
 ## Copyright (C) 2012 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
-## Parses command-line arguments and reads configuration files.
+## Parses command-line arguments, calculates values that config files may need,
+## and reads configuration files.
 
 ## style-ok: no-strict -- sourced fragment.
 # shellcheck disable=SC1090,SC2086
@@ -20,6 +21,29 @@ if [ ! "${dist_build_one_parsed:-}" = "true" ]; then
    ## re-parse is idempotent.
    dist_build_one_parsed="true"
 fi
+
+## Calculate build-slot-related variables now, since they depend on
+## command-line options and config files may reference them.
+export dist_build_slot="${dist_build_slot:-}"
+if [ -n "${binary_build_folder_dist:-}" ]; then
+   true "INFO: using explicitly set binary_build_folder_dist='${binary_build_folder_dist}'"
+elif [ -n "${dist_build_slot}" ]; then
+   binary_build_folder_dist="${HOMEVAR}/derivative-binary/${dist_build_slot}"
+else
+   binary_build_folder_dist="${HOMEVAR}/derivative-binary"
+fi
+export binary_build_folder_dist
+
+## pbuilder word-splits bind-mount paths, therefore reject internal whitespace.
+for space_check_var in HOMEVAR binary_build_folder_dist source_code_folder_dist ; do
+   if [[ "${!space_check_var}" == *[[:space:]]* ]]; then
+      error "${space_check_var} must not contain whitespace, as pbuilder will word-split it. Variable contents: '${!space_check_var}'"
+   fi
+done
+unset space_check_var
+
+default_if_empty dist_aptgetopt_file "${binary_build_folder_dist}/30_derivative-maker.conf"
+export dist_aptgetopt_file
 
 ## All files can be sourced at once here, no need to handle the repo-local
 ## config later.

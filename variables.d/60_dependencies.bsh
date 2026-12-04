@@ -5,6 +5,10 @@
 
 ## Build dependencies for derivative-maker.
 
+## style-ok: no-strict -- sourced fragment.
+
+source "${source_code_folder_dist}"/help-steps/set-early-dependencies
+
 #dist_build_script_build_dependency_debian_backports+=" currently-none "
 
 ## required signing official images

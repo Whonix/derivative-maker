@@ -8,6 +8,9 @@ set -o errexit
 set -o nounset
 set -o pipefail
 set -o errtrace
+shopt -s inherit_errexit
+shopt -s shift_verbose
+export LC_ALL=C
 
 true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
 
@@ -24,6 +27,11 @@ source variables
 
 main() {
    true "make_use_debsign: ${make_use_debsign}"
+
+   ## '~/.gnupg' must exist for the 'sq' keystore/signing calls below under Qubes
+   ## split-gpg-2.
+   # shellcheck disable=SC2174
+   mkdir --parents --mode=0700 -- "${HOME}/.gnupg"
 
    sq-git policy describe --policy-file "${sq_git_policy_file}" >/dev/null
 
